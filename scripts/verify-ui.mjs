@@ -329,7 +329,7 @@ async function click(label, exact = true) {
 	throw new Error(`Control not found: ${label}`);
 }
 async function chooseAccessory(index, question, answer) {
-	const selector = `.accessory-row:nth-child(${index + 1} of .accessory-row) fieldset:nth-of-type(${question + 1}) button:nth-of-type(${answer === 'Sim' ? 1 : 2})`;
+	const selector = `.accessory-row:nth-child(${index + 1} of .accessory-row) > :nth-child(${question + 1}) button:nth-of-type(${answer === 'Sim' ? 1 : 2})`;
 	const button = await page.waitForSelector(selector, { visible: true });
 	await button.evaluate(element => element.scrollIntoView({ block: 'center' }));
 	await button.click();
@@ -403,6 +403,51 @@ async function captureAt(width, name, fullPage = false) {
 	});
 	await noOverflow();
 	await screenshot(name, fullPage);
+}
+async function verifyInteriorItemLayout() {
+	const viewport = page.viewport();
+	const session = await page.createCDPSession();
+	const baseFontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+	try {
+		for (const [width, scale, expected, name] of [
+			[320, 1, 'inline', 'interior-items-narrow'],
+			[320, 2, 'below'],
+			[540, 1, 'inline'],
+			[540, 1.5, 'inline', 'interior-items-large-text'],
+			[1440, 1, 'inline', 'interior-items-wide']
+		]) {
+			await page.setViewport({ ...viewport, width });
+			await session.send('Emulation.setEmulatedOSTextScale', { scale });
+			await session.send('Emulation.resetPageScaleFactor');
+			await page.waitForFunction(size => parseFloat(getComputedStyle(document.documentElement).fontSize) === size && visualViewport.scale === 1, {}, baseFontSize * scale);
+			const layout = await page.$eval('.interior-items', section => {
+				const equipment = section.querySelector('#spareTire-equipment').getBoundingClientRect();
+				const presence = section.querySelector('#spareTire-presence').getBoundingClientRect();
+				const label = section.querySelector('#spareTire-presence .item-label').getBoundingClientRect();
+				const options = section.querySelector('#spareTire-presence .segmented').getBoundingClientRect();
+				return {
+					indentedBelow: presence.top >= equipment.bottom && presence.left > equipment.left,
+					optionsPosition: options.left >= label.right ? 'inline' : options.top >= label.bottom ? 'below' : 'overlap',
+					overflow: section.scrollWidth > section.clientWidth,
+					minButtonHeight: Math.min(...Array.from(section.querySelectorAll('button'), button => button.getBoundingClientRect().height))
+				};
+			});
+			assert(layout.indentedBelow, 'The presence question appears below its item with an indent');
+			assert.equal(layout.optionsPosition, expected, `Accessory layout at ${width}px and ${scale * 100}% system text`);
+			assert.equal(layout.overflow, false, 'Item rows fit their container');
+			assert(layout.minButtonHeight >= 44, 'Item options allow a 44px touch target');
+			if (name) {
+				await page.$eval('#spareTire-equipment', element => element.closest('.accessory-row').scrollIntoView({ block: 'center' }));
+				await screenshot(name);
+			}
+		}
+	} finally {
+		await session.send('Emulation.setEmulatedOSTextScale', { scale: 1 });
+		await page.setViewport(viewport);
+		await session.send('Emulation.resetPageScaleFactor');
+		await session.detach();
+	}
+	console.log('PASS interior layout: inline options, indented presence questions, large OS text, and touch targets');
 }
 try {
 	await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
@@ -588,7 +633,7 @@ try {
 	assert.equal(await page.$eval('#step-title', el => el.textContent), 'Interior');
 	await choosePresence('hasEToll', 'Não');
 	await screenshot('form-interior-mobile');
-	assert.deepEqual(await page.$$eval('.accessory-row legend', els => els.map(el => el.textContent)), [
+	assert.deepEqual(await page.$$eval('.accessory-row .item-label', els => els.map(el => el.textContent.replace(/\s+/g, ' '))), [
 		'Possui estepe? *', 'Possui triângulo? *', 'Possui chave de roda? *', 'Possui chave segredo? *',
 		'Possui macaco? *', 'Possui kit reparo? *', 'Possui tampão? *',
 	]);
@@ -598,17 +643,18 @@ try {
 	await chooseAccessory(0, 0, 'Sim');
 	await click('Conclusão', false);
 	await page.waitForFunction(() => document.activeElement.id === 'spareTire-presence');
-	assert.equal(await page.$eval('#spareTire-error', el => el.textContent), 'Selecione Sim ou Não.');
+	assert.equal(await page.$eval('#spareTire-presence-error', el => el.textContent), 'Selecione Sim ou Não.');
 	await chooseAccessory(0, 1, 'Não');
 	await chooseAccessory(0, 0, 'Não');
-	assert.equal(await page.$('fieldset[aria-label="Está presente? Estepe"]'), null);
+	assert.equal(await page.$('#spareTire-presence'), null);
 	await chooseAccessory(0, 0, 'Sim');
-	assert.equal(await page.$('fieldset[aria-label="Está presente? Estepe"] [aria-pressed="true"]'), null);
+	assert.equal(await page.$('#spareTire-presence [aria-pressed="true"]'), null);
 	await chooseAccessory(0, 1, 'Sim');
 	await chooseAccessory(1, 0, 'Não');
 	await chooseAccessory(2, 0, 'Sim');
 	await chooseAccessory(2, 1, 'Não');
 	for (const index of [3, 4, 5, 6]) await chooseAccessory(index, 0, 'Não');
+	await verifyInteriorItemLayout();
 	await click('Continuar');
 	await waitText('Selecione uma peça');
 	assert.equal(await page.$('.damage-indicator'), null, 'Categories without damage have no indicator');
@@ -835,6 +881,10 @@ try {
 	const files = await page.$$('dialog input[type=file]');
 	await files[1].uploadFile(imageFile);
 	await waitText('1/6');
+	await click('Sem Danos');
+	await waitText('Selecione o tipo de dano para salvar fotos ou observações.');
+	assert.equal(await page.$eval('dialog .primary', el => el.disabled), true);
+	await click('Risco');
 	await screenshot('damage-editor-mobile');
 	await click('Salvar peça');
 	await page.waitForFunction(() => !document.querySelector('dialog'));
@@ -917,24 +967,46 @@ try {
 	await page.keyboard.press('Escape');
 	await page.waitForFunction(() => !document.querySelector('dialog.fullscreen'));
 	assert.equal(await page.$eval('img.upload-preview', img => img.src), licenseSrc);
-	const canvas = await page.$('canvas');
-	await canvas.scrollIntoView();
-	const rect = await canvas.boundingBox();
-	await page.mouse.move(rect.x + 30, rect.y + 60);
-	await page.mouse.down();
-	await page.mouse.move(rect.x + 150, rect.y + 100, { steps: 12 });
-	await page.mouse.up();
-	await waitText('Assinatura registrada');
-	await page.waitForFunction(
-		() =>
-			!document.body.textContent.includes(
-				'Peça ao cliente para assinar antes de concluir.'
-			)
+	const signatureCanvas = 'canvas[aria-label^="Área para assinatura"]';
+	const confirmedSignature = 'img[alt="Assinatura do cliente confirmada"]';
+	const signatureButtons = () => page.$eval(`${signatureCanvas}, ${confirmedSignature}`, el =>
+		[...el.closest('.field').querySelectorAll('button')].map(button => button.textContent.trim())
 	);
+	await waitText('Aguardando assinatura');
+	assert.deepEqual(await signatureButtons(), [], 'An empty signature only shows the waiting message');
+	const drawSignature = async (endY = 100) => {
+		const canvas = await page.waitForSelector(signatureCanvas);
+		await canvas.scrollIntoView();
+		const rect = await canvas.boundingBox();
+		await page.mouse.move(rect.x + 30, rect.y + 60);
+		await page.mouse.down();
+		await page.mouse.move(rect.x + 150, rect.y + endY, { steps: 12 });
+		await page.mouse.up();
+		return canvas.evaluate(el => el.toDataURL('image/png'));
+	};
+	await drawSignature();
+	assert.deepEqual(await signatureButtons(), ['Refazer', 'OK']);
+	assert(await page.$eval(signatureCanvas, el => {
+		const field = el.closest('.field');
+		const [redo, ok] = [...field.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+		return redo.top === ok.top && redo.right < ok.left && ok.right === field.getBoundingClientRect().right;
+	}), 'Refazer and OK share a right-aligned row in that order');
+	await click('Concluir vistoria');
+	await waitText('Toque em OK para confirmar a assinatura antes de concluir.');
+	await click('Refazer');
+	await waitText('Aguardando assinatura');
+	assert.deepEqual(await signatureButtons(), []);
+	const capturedSignature = await drawSignature();
+	await click('OK');
+	await page.waitForSelector(confirmedSignature);
+	assert.equal(await page.$eval(confirmedSignature, el => el.src), capturedSignature);
+	assert.equal(await page.$(signatureCanvas), null, 'The confirmed signature is read-only');
+	assert.deepEqual(await signatureButtons(), ['Refazer']);
 	await click('Salvar e sair');
 	await waitText('Olá, Rafael.');
 	const locationDraft = await page.evaluate(async () => (await (await import('/src/lib/db.js')).getAllInspections('ui-test-inspector')).find(r => r.licensePlate === 'XYZ9A87'));
 	assert.equal(locationDraft.location.latitude, -22.9, 'Draft saves the acquired position');
+	assert.equal(locationDraft.clientSignatureConfirmed, true);
 	const glassKey = Object.keys(locationDraft.partStates.windows).find(key => locationDraft.partStates.windows[key].name === 'Parabrisa dianteiro');
 	const headlightKey = Object.keys(locationDraft.partStates.headlights).find(key => locationDraft.partStates.headlights[key].name === 'Farol dianteiro esquerdo');
 	assert(glassKey && headlightKey);
@@ -971,6 +1043,21 @@ try {
 	assert.equal(await page.$eval('.inspection-actions .primary', el => el.disabled), true, 'A restored location cannot bypass recapture');
 	await page.evaluate(() => { window.__geoCallbacks.shift()(); });
 	await waitText('Localização capturada.');
+	await page.waitForSelector(confirmedSignature);
+	assert.equal(await page.$eval(confirmedSignature, el => el.src), capturedSignature, 'Draft restores the locked signature');
+	assert.equal(await page.$(signatureCanvas), null);
+	await click('Refazer');
+	await waitText('Aguardando assinatura');
+	assert.equal(await page.$(confirmedSignature), null);
+	await click('Concluir vistoria');
+	await waitText('Peça ao cliente para assinar antes de concluir.');
+	const replacementSignature = await drawSignature(140);
+	await click('Concluir vistoria');
+	await waitText('Toque em OK para confirmar a assinatura antes de concluir.');
+	await click('OK');
+	await page.waitForSelector(confirmedSignature);
+	assert.equal(await page.$eval(confirmedSignature, el => el.src), replacementSignature);
+	assert(!(await text()).includes('Toque em OK para confirmar a assinatura antes de concluir.'));
 	assert.equal(await page.$eval('.inspection-location time', el => Number.isFinite(Date.parse(el.dateTime))), true);
 	await captureAt(390, 'form-conclusion-mobile');
 	await page.evaluate(() => {
@@ -996,6 +1083,7 @@ try {
 	assert(!removedGlassNames.some(name => savedDiagram.includes(name)), 'The captured SVG has no individual glass shapes');
 	assert(savedDiagram.includes('height="134"'), 'The captured image uses the enlarged roof');
 	assert.equal(completed.status, 'completed');
+	assert.equal(completed.clientSignatureConfirmed, true);
 	assert.equal(completed.syncState, 'queued');
 	assert.equal(completed.schemaVersion, 5);
 	assert.equal(completed.location.latitude, -22.8);
@@ -1386,10 +1474,14 @@ try {
 	await click('Continuar');
 	await click('Lista de peças');
 	await click('Capô', false);
-	await click('Risco');
-	await page.type('#damage-comments', 'Avaria da vistoria interna.');
-	await (await page.$$('dialog input[type=file]'))[1].uploadFile(imageFile);
-	await waitText('1/6');
+	await click('Sem Danos');
+	await page.type('#damage-comments', 'Registro fotográfico da vistoria interna.');
+	const internalPhoto = path.join(output, 'internal-photo.svg');
+	await writeFile(internalPhoto, '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#006b68"/><path d="M55 110 L90 70 H230 L265 110 V132 H55Z" fill="#c5eee5"/><circle cx="100" cy="132" r="20" fill="#152e3b"/><circle cx="220" cy="132" r="20" fill="#152e3b"/></svg>');
+	const partPhotoInput = await page.waitForSelector('input[aria-label="Escolher fotos da peça"]');
+	await partPhotoInput.uploadFile(internalPhoto);
+	await waitText('Fotos da peça · 1/6');
+	assert.equal(await page.$eval('dialog .primary', el => el.disabled), false);
 	await click('Salvar peça');
 	await page.waitForFunction(() => !document.querySelector('dialog'));
 	await click('Salvar e sair');
@@ -1399,6 +1491,8 @@ try {
 			.find(r => r.inspectionType === 'Interno'));
 	assert.equal(internalDraft.status, 'draft');
 	assert.equal(internalDraft.carId, 'car-other');
+	assert.equal(internalDraft.partStates.hood.status, 'none');
+	assert.equal(internalDraft.partStates.hood.photos.length, 1);
 	await page.click(`a[href="/dashboard/new?id=${internalDraft.id}"]`);
 	await waitText('Continuar vistoria interna');
 	await page.waitForSelector('#plate');
@@ -1421,12 +1515,16 @@ try {
 	await click('Concluir vistoria');
 	await waitText('Vistoria concluída e salva neste dispositivo');
 	await page.goto(base + `/dashboard/new/${internalDraft.id}`);
-	await waitText('Avaria da vistoria interna.');
+	await waitText('Registro fotográfico da vistoria interna.');
 	assert(!(await text()).includes('Identificação e assinatura'));
 	assert(!(await text()).includes('Nova avaria'));
-	await page.waitForFunction(() => document.querySelector('.report .photo-tile img')?.naturalWidth > 0);
+	const internalReportPhoto = '.report img[alt="Capô — foto 1"]';
+	await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 320, {}, internalReportPhoto);
 	await page.emulateMediaType('print');
 	assert.equal(await page.$eval('.print-hidden', el => getComputedStyle(el).display), 'none');
+	assert(await page.$eval(internalReportPhoto, el =>
+		el.checkVisibility() && el.closest('.report-part').textContent.includes('Sem Danos')
+	), 'The undamaged part photo and condition are visible in print');
 	await page.pdf({ path: path.join(output, 'internal-checklist-print.pdf'), format: 'A4', printBackground: true });
 	await page.emulateMediaType('screen');
 	await page.goto(base + '/dashboard');
@@ -1444,6 +1542,7 @@ try {
 	assert.equal(internalSync.body.deliveryChecklistId, null);
 	assert.equal(internalSync.body.clientLicensePhoto, '');
 	assert.equal(internalSync.body.clientSignature, '');
+	assert.equal(internalSync.body.partStates.hood.status, 'none');
 	assert.equal(internalSync.body.partStates.hood.photos.length, 1);
 	assert(Number.isFinite(internalSync.body.location.latitude));
 	await page.evaluate(report => {
@@ -1455,7 +1554,8 @@ try {
 	await page.select('#history-type', 'Interno');
 	await page.waitForFunction(() => document.querySelectorAll('.inspection-row').length === 1);
 	await page.click(`a[href="/dashboard/checklists/${internalDraft.id}"]`);
-	await waitText('Avaria da vistoria interna.');
+	await waitText('Registro fotográfico da vistoria interna.');
+	await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth > 0, {}, internalReportPhoto);
 	assert(!(await text()).includes('Identificação e assinatura'));
 	await click('Enviar por e-mail');
 	await page.waitForSelector('dialog input[type=email]:enabled');
@@ -1465,7 +1565,7 @@ try {
 	await waitText('E-mail enviado com sucesso!');
 	assert.equal(requests.find(r => r.method === 'POST' && r.path === `/api/checklists/${internalDraft.id}/email`).body.to, 'interno@example.test');
 	assert.deepEqual(errors, [], 'No browser runtime errors');
-	console.log('PASS internal inspection: entry point, fixed type, draft, mandatory location, offline completion, damage photo sync, history and manually addressed e-mail');
+	console.log('PASS internal inspection: entry point, fixed type, draft, mandatory location, offline completion, undamaged part photo in print and sync, history and manually addressed e-mail');
 	await writeFile(
 		path.join(output, 'results.json'),
 		JSON.stringify(

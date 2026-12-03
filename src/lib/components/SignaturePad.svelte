@@ -1,25 +1,28 @@
 <script>
-	import { onMount } from 'svelte';
+	import { tick, untrack } from 'svelte';
 
-	// Svelte 5 property bindings
-	let { signature = $bindable(), invalid = false } = $props();
+	let { signature = $bindable(), confirmed = $bindable(false), error = '' } = $props();
+	const id = $props.id();
+	const errorId = `${id}-signature-error`;
 
 	let canvas;
 	let ctx;
 	let drawing = false;
 	let lastX = 0;
 	let lastY = 0;
-	let resizeObserver;
 
-	onMount(() => {
-		ctx = canvas.getContext('2d');
-		setupCanvas();
-		resizeObserver = new ResizeObserver(setupCanvas);
-		resizeObserver.observe(canvas);
+	function attachCanvas(element) {
+		canvas = element;
+		ctx = element.getContext('2d');
+		untrack(setupCanvas);
+		const resizeObserver = new ResizeObserver(setupCanvas);
+		resizeObserver.observe(element);
 		return () => {
-			resizeObserver?.disconnect();
+			resizeObserver.disconnect();
+			canvas = null;
+			drawing = false;
 		};
-	});
+	}
 
 	function setupCanvas() {
 		if (!canvas) return;
@@ -43,6 +46,7 @@
 		if (tempImage) {
 			const img = new Image();
 			img.onload = () => {
+				if (!canvas || signature !== tempImage) return;
 				ctx.drawImage(img, 0, 0, rect.width, rect.height);
 			};
 			img.src = tempImage;
@@ -96,9 +100,18 @@
 		signature = canvas.toDataURL('image/png');
 	}
 
-	function clearCanvas() {
-		ctx.clearRect(0, 0, canvas.width, canvas.height);
+	async function redoSignature() {
+		drawing = false;
+		if (canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
 		signature = null;
+		confirmed = false;
+		await tick();
+		canvas?.focus();
+	}
+
+	function confirmSignature() {
+		stopDrawing();
+		confirmed = true;
 	}
 </script>
 
@@ -106,28 +119,45 @@
 	<div
 		class="relative w-full h-[200px] bg-white border border-slate-300 rounded-lg overflow-hidden"
 	>
-		<canvas
-			bind:this={canvas}
-			onpointerdown={startDrawing}
-			onpointermove={draw}
-			onpointerup={stopDrawing}
-			onpointercancel={stopDrawing}
-			class="w-full h-full cursor-crosshair touch-none"
-			tabindex="0"
-			aria-label="Área para assinatura do cliente com dedo, caneta ou mouse"
-			aria-invalid={invalid}
-		></canvas>
-		{#if !signature}<div
-				class="absolute inset-0 flex items-center justify-center pointer-events-none text-sm text-slate-500"
-			>
-				Assine aqui com o dedo ou mouse
-			</div>{/if}
+		{#if confirmed}
+			<img src={signature} alt="Assinatura do cliente confirmada" class="w-full h-full" draggable="false" />
+		{:else}
+			<canvas
+				{@attach attachCanvas}
+				onpointerdown={startDrawing}
+				onpointermove={draw}
+				onpointerup={stopDrawing}
+				onpointercancel={stopDrawing}
+				class="w-full h-full cursor-crosshair touch-none"
+				tabindex="0"
+				aria-label="Área para assinatura do cliente com dedo, caneta ou mouse"
+				aria-invalid={!!error && !signature}
+				aria-describedby={error && !signature ? errorId : undefined}
+			></canvas>
+			{#if !signature}
+				<div class="absolute inset-0 flex items-center justify-center pointer-events-none text-sm text-slate-500">
+					Assine aqui com o dedo ou mouse
+				</div>
+			{/if}
+		{/if}
 	</div>
-	<div class="section-heading">
-		<span class="muted" role="status"
-			>{signature ? 'Assinatura registrada' : 'Aguardando assinatura'}</span
-		><button type="button" class="text-action" onclick={clearCanvas}
-			>Limpar assinatura</button
-		>
-	</div>
+	{#if signature}
+		<div class="flex items-center justify-end gap-2.5">
+			<button type="button" class="text-action" onclick={redoSignature}>Refazer</button>
+			{#if !confirmed}
+				<button
+					type="button"
+					class="btn primary"
+					data-invalid={!!error}
+					aria-describedby={error ? errorId : undefined}
+					onclick={confirmSignature}
+				>OK</button>
+			{/if}
+		</div>
+	{:else}
+		<span class="muted" role="status">Aguardando assinatura</span>
+	{/if}
+	{#if error}
+		<span class="field-error" id={errorId}>{error}</span>
+	{/if}
 </div>

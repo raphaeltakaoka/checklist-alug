@@ -57,8 +57,9 @@ export function inspectionErrors(report, throughStep = 1) {
 		if (!report.clientLicensePhoto)
 			errors.clientLicensePhoto = 'Adicione uma foto da CNH do cliente.';
 		if (!report.clientSignature)
-			errors.clientSignature =
-				'Peça ao cliente para assinar antes de concluir.';
+			errors.clientSignature = 'Peça ao cliente para assinar antes de concluir.';
+		else if (report.clientSignatureConfirmed !== true)
+			errors.clientSignatureConfirmed = 'Toque em OK para confirmar a assinatura antes de concluir.';
 	}
 	return errors;
 }

@@ -69,6 +69,7 @@
     inspectionDateTime: "",
     clientLicensePhoto: null,
     clientSignature: null,
+    clientSignatureConfirmed: false,
     carDiagramImage: null,
     mileage: "",
     fuelLevel: "4/8",
@@ -559,6 +560,7 @@
           if (!alive) return;
           report = {
             ...draft,
+            clientSignatureConfirmed: draft.clientSignatureConfirmed === true && !!draft.clientSignature,
             mileage: formatMileage(draft.mileage),
             accessoryStates: draft.accessoryStates ?? {},
           };
@@ -667,10 +669,22 @@
   });
 </script>
 
-{#snippet yesNoSelector(isYes, isNo, onSelect)}
-  <div class="segmented">
-    <button type="button" aria-pressed={isYes} onclick={() => onSelect(true)}>Sim</button>
-    <button type="button" aria-pressed={isNo} onclick={() => onSelect(false)}>Não</button>
+{#snippet itemQuestion(id, label, isYes, isNo, onSelect, error, parentLabelId = '')}
+  <div
+    class="item-question"
+    role="group"
+    id={id}
+    tabindex="-1"
+    data-invalid={!!error}
+    aria-labelledby={parentLabelId ? `${parentLabelId} ${id}-label` : `${id}-label`}
+    aria-describedby={error ? `${id}-error` : undefined}
+  >
+    <span class="item-label" id={`${id}-label`}>{label}{isDelivery ? '\u00a0*' : ''}</span>
+    <div class="segmented">
+      <button type="button" aria-pressed={isYes} onclick={() => onSelect(true)}>Sim</button>
+      <button type="button" aria-pressed={isNo} onclick={() => onSelect(false)}>Não</button>
+    </div>
+    {#if error}<p class="field-error" id={`${id}-error`}>{error}</p>{/if}
   </div>
 {/snippet}
 
@@ -917,59 +931,35 @@
                 </span>
               {/if}
             </div>
-            <div>
-              <h3>Itens presentes</h3>
-              {#each Object.entries(INTERIOR_PRESENCE_ITEMS) as [field, name] (field)}
-                <div class="presence-row">
-                  <fieldset id={field} tabindex="-1" data-invalid={!!errors[field]} aria-describedby={errors[field] ? `${field}-error` : undefined}>
-                    <legend>{name}{isDelivery ? ' *' : ''}</legend>
-                    {@render yesNoSelector(report[field] === true, report[field] === false, answer => (report[field] = answer))}
-                    {#if errors[field]}
-                      <p id={`${field}-error`} class="field-error">{errors[field]}</p>
-                    {/if}
-                  </fieldset>
-                </div>
-              {/each}
-              {#each Object.entries(INSPECTION_ACCESSORIES) as [id, name] (id)}
-                {@const status = report.accessoryStates[id]}
-                {@const equipmentError = !status && errors[id]}
-                {@const presenceError = status === 'unverified' && errors[id]}
-                <div class="accessory-row">
-                  <div class="inline">
-                    <fieldset
-                      id={`${id}-equipment`}
-                      tabindex="-1"
-                      data-invalid={!!equipmentError}
-                      aria-describedby={equipmentError ? `${id}-error` : undefined}
-                    >
-                      <legend>Possui {name.toLowerCase()}?{isDelivery ? ' *' : ''}</legend>
-                      {@render yesNoSelector(!!status && status !== 'not-equipped', status === 'not-equipped', answer => setAccessoryEquipped(id, answer))}
-                      {#if equipmentError}
-                        <p id={`${id}-error`} class="field-error">{equipmentError}</p>
-                      {/if}
-                    </fieldset>
+            <section class="interior-items" aria-labelledby="interior-items-title">
+              <h3 id="interior-items-title">Itens presentes</h3>
+              <div class="item-list">
+                {#each Object.entries(INTERIOR_PRESENCE_ITEMS) as [field, name] (field)}
+                  <div class="presence-row">
+                    {@render itemQuestion(field, name, report[field] === true, report[field] === false,
+                      answer => (report[field] = answer), errors[field])}
+                  </div>
+                {/each}
+                {#each Object.entries(INSPECTION_ACCESSORIES) as [id, name] (id)}
+                  {@const status = report.accessoryStates[id]}
+                  {@const equipmentError = !status && errors[id]}
+                  {@const presenceError = status === 'unverified' && errors[id]}
+                  <div class="accessory-row">
+                    {@render itemQuestion(`${id}-equipment`, `Possui ${name.toLowerCase()}?`, !!status && status !== 'not-equipped',
+                      status === 'not-equipped', answer => setAccessoryEquipped(id, answer), equipmentError)}
                     {#if status && status !== 'not-equipped'}
-                      <fieldset
-                        id={`${id}-presence`}
-                        tabindex="-1"
-                        aria-label={`Está presente? ${name}`}
-                        data-invalid={!!presenceError}
-                        aria-describedby={presenceError ? `${id}-error` : undefined}
-                      >
-                        <legend>Está presente?{isDelivery ? ' *' : ''}</legend>
-                        {@render yesNoSelector(status === 'present', status === 'missing', answer => (report.accessoryStates[id] = answer ? 'present' : 'missing'))}
-                        {#if presenceError}
-                          <p id={`${id}-error`} class="field-error">{presenceError}</p>
-                        {/if}
-                      </fieldset>
+                      <div class="accessory-follow-up">
+                        {@render itemQuestion(`${id}-presence`, 'Está presente?', status === 'present', status === 'missing',
+                          answer => (report.accessoryStates[id] = answer ? 'present' : 'missing'), presenceError, `${id}-equipment-label`)}
+                      </div>
+                    {/if}
+                    {#if report.deliverySnapshot}
+                      <p class="field-help">Na entrega · {ACCESSORY_STATUS_LABELS[report.deliverySnapshot.accessoryStates?.[id]] ?? 'Sem registro'}</p>
                     {/if}
                   </div>
-                  {#if report.deliverySnapshot}
-                    <p class="field-help">Na entrega · {ACCESSORY_STATUS_LABELS[report.deliverySnapshot.accessoryStates?.[id]] ?? 'Sem registro'}</p>
-                  {/if}
-                </div>
-              {/each}
-            </div>
+                {/each}
+              </div>
+            </section>
           </div>
         {:else if step === 3}
           <div class="stack">
@@ -1203,10 +1193,12 @@
                 <span id="signature-name-error" class="field-error">{errors.clientSignatureName || ''}</span>
               </div>
               <div class="field">
-                <span class="field-label">Assinatura do cliente *</span><SignaturePad
+                <span class="field-label">Assinatura do cliente *</span>
+                <SignaturePad
                   bind:signature={report.clientSignature}
-                  invalid={!!errors.clientSignature}
-                /><span class="field-error">{errors.clientSignature || ""}</span>
+                  bind:confirmed={report.clientSignatureConfirmed}
+                  error={errors.clientSignature || errors.clientSignatureConfirmed}
+                />
               </div>
             {/if}
           </div>
@@ -1255,12 +1247,12 @@
 {/if}
 
 {#if isItemCategory(activePart)}
-  <DamageItemsModal bind:category={activePart} bind:partStates={report.partStates} markNewDamage={!isInternal} />
+  <DamageItemsModal bind:category={activePart} bind:partStates={report.partStates} {isInternal} />
 {:else if activePart}<DamageModal
     bind:partId={activePart}
     bind:partStates={report.partStates}
     partName={PART_NAMES[activePart]}
-    markNewDamage={!isInternal}
+    {isInternal}
   />{/if}
 {#if discardOpen}<Dialog title="Sair sem salvar?" onclose={() => (discardOpen = false)}
     ><p>
@@ -1321,25 +1313,76 @@
 {/if}
 
 <style>
+  .interior-items {
+    container: interior-items / inline-size;
+  }
+
+  .interior-items h3 {
+    margin-bottom: 0.5rem;
+  }
+
   .presence-row,
   .accessory-row {
-    padding-block: 12px;
-    border-top: 1px solid var(--border);
+    padding-block: 0.625rem;
+    border-block-end: 1px solid var(--border);
   }
 
-  .accessory-row .inline {
-    align-items: start;
-    column-gap: 20px;
+  .accessory-row:last-child {
+    border: 0;
   }
 
-  .presence-row legend,
-  .accessory-row legend {
-    margin-bottom: 6px;
+  .item-question {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 0.625rem;
+  }
+
+  .item-label {
+    font-size: 0.9375rem;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+  }
+
+  .item-question .segmented button {
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 0.75em;
     font-size: 0.875rem;
   }
 
+  .item-question .field-error {
+    grid-column: 1 / -1;
+  }
+
+  .accessory-follow-up {
+    position: relative;
+    padding-inline-start: 1.375rem;
+    margin-top: 0.375rem;
+  }
+
+  .accessory-follow-up::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: 0.375rem;
+    inset-block: 0 50%;
+    width: 0.625rem;
+    border-inline-start: 1px solid #9aaba0;
+    border-block-end: 1px solid #9aaba0;
+  }
+
+  .accessory-follow-up .item-label {
+    font-weight: 400;
+  }
+
   .accessory-row .field-help {
-    margin-top: 6px;
+    margin-top: 0.375rem;
+  }
+
+  @container interior-items (max-width: 13em) {
+    .item-question {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .item-comparison h3 {

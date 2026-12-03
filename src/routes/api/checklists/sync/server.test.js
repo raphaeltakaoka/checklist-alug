@@ -67,9 +67,15 @@ describe('shared profile permissions during sync', () => {
 });
 
 describe('catalog validation during checklist sync', () => {
-  it('synchronizes an internal inspection with no contact lookup and no client or delivery data', async () => {
+  it('synchronizes internal inspection photos of an undamaged part without client or delivery data', async () => {
+    const hood = {
+      status: 'none',
+      photos: ['https://example.test/hood.jpg'],
+      photoPaths: ['checklists/owner-a/ins-valid/parts/hood/0.jpg'],
+    };
     const body = payload({
       inspectionType: 'Interno',
+      partStates: { hood },
       deliveryChecklistId: 'delivery-id',
       deliverySnapshot: { id: 'delivery-id' },
       newDamageCount: 1,
@@ -90,9 +96,10 @@ describe('catalog validation during checklist sync', () => {
       deliveryChecklistId: null,
       deliverySnapshot: null,
       newDamageCount: 0,
+      partStates: { hood: { ...hood, isNewDamage: false } },
       location: body.location,
     });
-    expect(mocks.set.mock.calls[1][1]).toMatchObject({ inspectionType: 'Interno', clientName: '' });
+    expect(mocks.set.mock.calls[1][1]).toMatchObject({ inspectionType: 'Interno', clientName: '', damageCount: 0 });
   });
   it.each([
     { deliveryChecklistId: 'internal-id' },

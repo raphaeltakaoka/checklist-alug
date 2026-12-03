@@ -7,7 +7,7 @@
   import Notice from "./Notice.svelte";
   import PhotoEditor from './PhotoEditor.svelte';
   import Dialog from "./Dialog.svelte";
-  let { partId = $bindable(), partStates = $bindable(), partName = "", markNewDamage = true } = $props();
+  let { partId = $bindable(), partStates = $bindable(), partName = "", isInternal = false } = $props();
   let initial = getPartState(partStates, partId) || {
     status: "none",
     comments: "",
@@ -46,7 +46,8 @@
     Math.max(0, Math.min(6 - photos.length, 24 - otherCount - photos.length)),
   );
   let invalidNone = $derived(
-    !namedItem && status === "none" && !hasDeliveryDamage && (!!comments.trim() || photos.length > 0),
+    !namedItem && status === "none" && !hasDeliveryDamage &&
+      !(isInternal && photos.length > 0) && (!!comments.trim() || photos.length > 0),
   );
   function close() {
     if (processing) return;
@@ -66,7 +67,7 @@
         status: finalStatus,
         comments,
         photos: [...photos],
-        ...(markNewDamage ? { isNewDamage: hasDeliveryDamage ? isNewDamage : finalStatus !== "none" } : {}),
+        ...(!isInternal ? { isNewDamage: hasDeliveryDamage ? isNewDamage : finalStatus !== "none" } : {}),
         deliveryStatus,
         deliveryComments,
         deliveryPhotos,
@@ -206,7 +207,7 @@
 
     {#if !hasDeliveryDamage || isNewDamage}
       <div class="field">
-        <span class="field-label">Fotos da avaria no retorno · {photos.length}/6</span>
+        <span class="field-label">{isInternal ? "Fotos da peça" : "Fotos da avaria no retorno"} · {photos.length}/6</span>
         {#if photos.length}<div class="photo-grid">
             {#each photos as photo, index (index)}<div class="photo-tile">
                 <button type="button" disabled={processing} aria-label={`Ampliar e marcar foto ${index + 1}`} onclick={() => (preview = { photo, index })}
@@ -241,7 +242,7 @@
           accept="image/*"
           capture="environment"
           onchange={upload}
-          aria-label="Fotografar dano"
+          aria-label={isInternal ? "Fotografar peça" : "Fotografar dano"}
         /><input
           class="sr-only"
           tabindex="-1"
@@ -250,7 +251,7 @@
           multiple
           accept="image/*"
           onchange={upload}
-          aria-label="Escolher fotos do dano"
+          aria-label={isInternal ? "Escolher fotos da peça" : "Escolher fotos do dano"}
         />
         <p class="field-help">
           {otherCount + photos.length}/24 fotos na vistoria.{remaining === 0
@@ -260,7 +261,9 @@
       </div>
     {/if}
     {#if invalidNone}<Notice
-        message="Selecione o tipo de dano para salvar fotos ou observações."
+        message={isInternal
+          ? "Adicione uma foto para salvar observações com a condição Sem Danos."
+          : "Selecione o tipo de dano para salvar fotos ou observações."}
       />{/if}
   </div>
   {#snippet footer()}<button class="btn" disabled={processing} onclick={close}>Cancelar</button

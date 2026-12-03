@@ -19,7 +19,8 @@ const report = {
 	mileage: '42.000',
 	partStates: {},
 	clientLicensePhoto: new Blob(['photo']),
-	clientSignature: 'signature'
+	clientSignature: 'signature',
+	clientSignatureConfirmed: true
 };
 const accessoryIds = Object.keys(INSPECTION_ACCESSORIES);
 const delivery = {
@@ -51,7 +52,8 @@ describe('inspection navigation validation', () => {
 			contactId: null,
 			clientSignatureName: '',
 			clientLicensePhoto: null,
-			clientSignature: null
+			clientSignature: null,
+			clientSignatureConfirmed: false
 		};
 		expect(inspectionErrors(internal, 4)).toEqual({});
 		expect(inspectionErrors({ ...internal, carId: null, location: null }, 4))
@@ -107,7 +109,7 @@ describe('inspection navigation validation', () => {
 			accessoryStates: { spareTire: 'unverified' }
 		}, 2)).toEqual({});
 	});
-	it('requires the CNH and signature only at completion', () => {
+	it('requires the CNH and a confirmed signature only at completion', () => {
 		const unsigned = {
 			...report,
 			clientLicensePhoto: null,
@@ -118,6 +120,9 @@ describe('inspection navigation validation', () => {
 			'clientLicensePhoto',
 			'clientSignature'
 		]);
+		const unconfirmed = { ...report, clientSignatureConfirmed: false };
+		expect(inspectionErrors(unconfirmed, 3)).toEqual({});
+		expect(inspectionErrors(unconfirmed, 4)).toEqual({ clientSignatureConfirmed: expect.any(String) });
 		expect(inspectionErrors(report, 4)).toEqual({});
 	});
 	it('checks individual and total photo limits without requiring damage photos', () => {
